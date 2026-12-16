@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Pending request card">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1a6ef5"/>
+  <rect x="16" y="18" width="32" height="20" rx="5" fill="#ffffff"/>
+  <path d="M24 34 L24 42 L31 34 Z" fill="#ffffff"/>
+  <circle cx="24" cy="28" r="2.2" fill="#1a6ef5"/>
+  <circle cx="32" cy="28" r="2.2" fill="#1a6ef5"/>
+  <circle cx="40" cy="28" r="2.2" fill="#1a6ef5"/>
+</svg>

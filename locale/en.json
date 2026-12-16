@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Pending request card",
+    "description": "Pops a card in the bottom-right corner when an approval or a question needs you; its buttons answer directly and it can be postponed."
+  }
+}
