@@ -1,4 +1,4 @@
-# dsh-attention-card · 待处理提醒卡片
+# <img src="./icon.png" width="42" alt=""> dsh-attention-card · 待处理提醒卡片
 
 在其他应用里工作时，也能直接处理 DeepSeek Harness 的审批。Windows 置顶小窗会显示工具名和请求原因，点击「允许执行」即可放行一次，或点击「拒绝」。遇到单选提问，点选项就能回答。
 
