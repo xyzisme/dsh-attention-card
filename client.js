@@ -510,7 +510,7 @@ window.__ModuleLoader__.load({
       var lastPosted = null
       var lastScheme = null
       var stopped = false
-      var ticking = false
+      var pendingRequest = null
 
       function currentColorScheme() {
         try {
@@ -548,6 +548,7 @@ window.__ModuleLoader__.load({
       }
 
       function postState() {
+        pollAnswers()
         var items = []
         store.getSnapshot().forEach(function (value) {
           if (value && (value.kind === 'approval' || value.kind === 'question' || value.kind === 'plan-review')) {
@@ -605,18 +606,26 @@ window.__ModuleLoader__.load({
         } catch (failure) { /* noop */ }
       }
 
-      function pollAnswers() {
+      async function pollAnswers() {
+        if (stopped || pendingRequest || !store.getSnapshot().size) return
+        pendingRequest = new AbortController()
+        var started = Date.now()
         try {
-          fetch(TOPW_BASE + '/answers?since=' + String(cursor), { mode: 'cors' })
-            .then(function (response) { return response.ok ? response.json() : null })
-            .then(function (data) {
-              if (!data) return
-              if (typeof data.seq === 'number' && data.seq >= cursor) cursor = data.seq
-              var list = Array.isArray(data.answers) ? data.answers : []
-              for (var i = 0; i < list.length; i++) applyAnswer(list[i])
-            })
-            .catch(function () { /* 桥没起来：下次再试 */ })
-        } catch (failure) { /* noop */ }
+          var response = await fetch(TOPW_BASE + '/answers?wait=1&since=' + cursor, {
+            mode: 'cors', signal: pendingRequest.signal,
+          })
+          if (!response.ok) return
+          var data = await response.json()
+          if (stopped || typeof data.seq !== 'number') return
+          cursor = data.seq
+          data.answers.forEach(applyAnswer)
+        } catch (failure) {
+          return // 定时器会重试
+        } finally {
+          pendingRequest = null
+        }
+        // 旧版桥会立即返回空列表，交给定时器重试，避免空转。
+        if (data.answers.length || Date.now() - started >= 1000) pollAnswers()
       }
 
       ctx.effect(function () {
@@ -629,19 +638,13 @@ window.__ModuleLoader__.load({
         media.addEventListener('change', postTheme)
         postTheme()
         var timer = setInterval(function () {
-          if (stopped || ticking) return
-          ticking = true
-          try {
-            postState()
-            if (lastScheme === null) postTheme()
-            // 只有在有待处理项时才查答复，空闲时不打扰。
-            if (store.getSnapshot().size > 0) pollAnswers()
-          } finally {
-            ticking = false
-          }
+          if (stopped) return
+          postState()
+          if (lastScheme === null) postTheme()
         }, 600)
         return function () {
           stopped = true
+          if (pendingRequest) pendingRequest.abort()
           observer.disconnect()
           media.removeEventListener('change', postTheme)
           clearInterval(timer)

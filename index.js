@@ -63,6 +63,7 @@ export function apply(ctx) {
   /** @type {Array<{seq:number, key:string, kind?:string, outcome?:string, answers?:unknown[]}>} */
   const answers = []
   let answerSeq = 0
+  const waiting = new Set()
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1')
@@ -91,7 +92,20 @@ export function apply(ctx) {
       }
       if (req.method === 'GET' && url.pathname === '/answers') {
         const since = Number(url.searchParams.get('since') || 0) || 0
-        sendJson(res, 200, { seq: answerSeq, answers: answers.filter((answer) => answer.seq > since) })
+        const respond = () => {
+          waiting.delete(respond)
+          sendJson(res, 200, { seq: answerSeq, answers: answers.filter(answer => answer.seq > since) })
+        }
+        if (url.searchParams.get('wait') === '1' && since === answerSeq && waiting.size < 32) {
+          waiting.add(respond)
+          const timeout = setTimeout(respond, 15000)
+          res.once('close', () => {
+            clearTimeout(timeout)
+            waiting.delete(respond)
+          })
+        } else {
+          respond()
+        }
         return
       }
       if (req.method === 'POST' && url.pathname === '/answer') {
@@ -103,6 +117,7 @@ export function apply(ctx) {
         answerSeq += 1
         answers.push({ ...body, seq: answerSeq })
         if (answers.length > 100) answers.splice(0, answers.length - 100)
+        for (const respond of waiting) respond()
         sendJson(res, 200, { ok: true })
         return
       }
@@ -156,6 +171,7 @@ export function apply(ctx) {
     startHelper()
     return () => {
       disposed = true
+      for (const respond of waiting) respond()
       if (restartTimer) clearTimeout(restartTimer)
       if (child) {
         try { child.kill() } catch { /* noop */ }

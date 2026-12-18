@@ -76,13 +76,19 @@ function Get-Json([string]$path) {
   return ($text | ConvertFrom-Json)
 }
 
-function Post-Json([string]$path, $value) {
+$script:submissions = @{}
+function Submit-Answer($value) {
+  $key = [string]$value.key
+  if ($script:submissions.ContainsKey($key)) { return }
   $wc = New-Object System.Net.WebClient
   $wc.Encoding = [System.Text.Encoding]::UTF8
   $wc.Proxy = $null
   $wc.Headers.Add('Content-Type', 'application/json; charset=utf-8')
   $json = $value | ConvertTo-Json -Depth 8 -Compress
-  return $wc.UploadString($script:BASE + $path, 'POST', $json)
+  $task = $wc.UploadStringTaskAsync([Uri]($script:BASE + '/answer'), 'POST', $json)
+  $script:submissions[$key] = @{ client = $wc; task = $task; until = [DateTime]::UtcNow.AddSeconds(5) }
+  $script:lastSig = ''
+  $window.Hide()
 }
 
 function Brush([string]$hex) {
@@ -283,7 +289,7 @@ try {
     $reject.Tag = [pscustomobject]@{ kind = 'approval'; key = [string]$item.key; outcome = 'rejected' }
     $reject.Add_Click({
       param($sender, $event)
-      try { Post-Json '/answer' $sender.Tag | Out-Null } catch { Write-Log ('reject click: ' + $_.Exception.Message) }
+      try { Submit-Answer $sender.Tag } catch { Write-Log ('reject click: ' + $_.Exception.Message) }
     })
     $row.Children.Add($reject) | Out-Null
 
@@ -292,7 +298,7 @@ try {
     $allow.Tag = [pscustomobject]@{ kind = 'approval'; key = [string]$item.key; outcome = 'allowed-once' }
     $allow.Add_Click({
       param($sender, $event)
-      try { Post-Json '/answer' $sender.Tag | Out-Null } catch { Write-Log ('allow click: ' + $_.Exception.Message) }
+      try { Submit-Answer $sender.Tag } catch { Write-Log ('allow click: ' + $_.Exception.Message) }
     })
     $row.Children.Add($allow) | Out-Null
     Add-Row $row
@@ -354,7 +360,7 @@ try {
               kind = 'question'
               answers = @([pscustomobject]@{ id = $info.qid; selected = @($info.label) })
             }
-            Post-Json '/answer' $payload | Out-Null
+            Submit-Answer $payload
           } catch { Write-Log ('option click: ' + $_.Exception.Message) }
         })
         Add-Row $btn
@@ -416,8 +422,18 @@ try {
       try { $themeChanged = Apply-Theme ([string]$s.theme.scheme) } catch { Write-Log ('theme: ' + $_.Exception.Message) }
     }
     $item = $null
+    foreach ($key in @($script:submissions.Keys)) {
+      $entry = $script:submissions[$key]
+      if ($entry.task.IsFaulted) { Write-Log $entry.task.Exception.Message }
+      if ($entry.task.IsFaulted -or $entry.task.IsCanceled -or
+          [DateTime]::UtcNow -ge $entry.until -or $key -notin $items.key) {
+        $entry.client.Dispose()
+        $script:submissions.Remove($key)
+      }
+    }
     foreach ($it in $items) {
       if ($null -eq $it) { continue }
+      if ($script:submissions.ContainsKey([string]$it.key)) { continue }
       if ([string]$it.key -ne $script:dismissed) { $item = $it; break }
     }
     $sig = 'none'
