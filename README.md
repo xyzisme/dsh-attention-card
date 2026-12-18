@@ -1,61 +1,63 @@
-# dsh-attention-card
+# dsh-attention-card · 待处理提醒卡片
 
-给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）加一个“待处理提醒”：agent 要审批、或向你提问需要你选择时，不用盯着那个会话，卡片会自己弹出来，点按钮直接答复。
+在其他应用里工作时，也能直接处理 DeepSeek Harness 的审批。Windows 置顶小窗会显示工具名和请求原因，点击「允许执行」即可放行一次，或点击「拒绝」。遇到单选提问，点选项就能回答。
 
-当 agent 需要审批或提问时，DSH 的输入框会被占用、而且只显示在当前会话里；这个插件把提醒搬到两个地方：
-
-- **页面右下角的卡片**（Web GUI / 桌面版都有）：任何会话的待处理请求都会出现；支持多选、多题、自定义回答。
-- **独立的置顶小窗**（Windows 桌面版）：浮在所有应用窗口上面，DSH 在后台、被挡住或最小化也看得见、点得到；支持审批和单选提问。小窗在跑时，页面里的卡片自动隐藏，不会重叠。配色跟随 DSH 的深浅色主题，文字用 ClearType，圆角用 Windows 11 的 DWM 原生圆角。
-
-## 要求
-
-- DeepSeek Harness 桌面版（Windows 10 / 11），在 0.3.0-rc.1 上测试过。
-- 纯 Web 版也能用，但只有页面里的卡片（没有独立置顶小窗）。
-- 小窗用 Windows 自带的 Windows PowerShell 5.1 + WPF，不需要安装任何依赖。
-- 插件声明了 `dsh.bundle` 和 `dsh.client`，可以直接用 DSH 的插件机制安装。
+[安装](#安装) · [自定义弹窗](#自定义弹窗) · [常见问题](#常见问题) · [反馈问题](https://github.com/xyzisme/dsh-attention-card/issues)
 
 ## 安装
 
-用 DSH 自带的插件命令（`dsh plugin add` 会把参数转给 pnpm，所以 git 规格也可以）：
+在已安装 DeepSeek Harness（DSH）的终端中运行：
 
+```sh
+dsh plugin add github:xyzisme/dsh-attention-card
 ```
-dsh plugin add github:<你的 GitHub 用户名>/dsh-attention-card
-```
 
-或者：把本仓库克隆/下载到本地，让 DSH 里的 agent 用 `plugin_manager` 的 `install_bundle` 安装这个目录。
+也可以下载本仓库，在 DSH 中用 `plugin_manager` 的 `install_bundle` 安装解压后的目录。
 
-安装完成后重载一下（或在 设置 → 插件 里禁用再启用 `dsh-attention-card`），右下角出现演示卡就说明好了。
+安装后重启 DSH。下次任一会话请求审批或提出问题时，提醒会自动出现。没有待处理请求时，插件保持隐藏。
 
-## 它做什么
+## 自定义弹窗
 
-- **审批**：显示工具名和原因，「拒绝」「允许执行」，点了立刻把决定回给等待中的请求。
-- **提问 / 计划审批**：列出问题与选项；单选题点选项即提交，多选 / 多题勾选后按「提交」，也能填自定义回答或跳过。
-- **稍后**：页面卡片右上角 × 收成一个小胶囊「N 项待处理」；小窗上是「稍后」按钮。
-- 卡片不挡操作：只有卡片本身接收点击，其余区域照常使用。
+**插件 1.3.0 起，在 Windows 桌面版中**，点击置顶小窗标题旁的「设置」，或右键点击卡片。选择后立即生效，下次启动会沿用上次的设置。
 
-## 文件
+| 设置 | 可选值 | 默认值 |
+| --- | --- | --- |
+| 位置 | 主屏幕四角、居中 | 右下角 |
+| 宽度 | 320、372、480 个逻辑像素 | 372 |
+| 不透明度 | 70%、80%、90%、100% | 100% |
+| 审批提示音 | 开启、关闭 | 开启 |
 
-| 文件 | 作用 |
-|---|---|
-| `client.js` | 浏览器半边：`shell.overlay` 里的卡片 + 本地桥的客户端（订阅 `ctx.uiSession.pendingInteractions`） |
-| `index.js` | 宿主半边：在 `127.0.0.1:47823` 起本地 HTTP 桥，并用 PowerShell 拉起 `overlay.ps1` |
-| `overlay.ps1` | WPF 置顶小窗：轮询 `/state`，渲染卡片，点按钮 `POST /answer` |
-| `cordis.patch.yml` | bundle patch：`insert` 一行 `ui-attention-card` 插件 |
-| `package.json` | 包清单，`dsh.bundle` + `dsh.client` |
+高度随内容调整，长内容可以滚动。新审批首次显示时播放一次 Windows 系统提示音。切换主题、调整布局和普通提问都不会触发声音。
 
-## 排障
+设置保存在 `%LOCALAPPDATA%\dsh-attention-card\settings.json`。要恢复默认值，请退出 DSH，将该文件改名为 `settings.json.bak`，再启动 DSH。
 
-- 日志在 `%TEMP%\dsh-attention-card-host.log` 和 `%TEMP%\dsh-attention-card-overlay.log`。
-- 小窗起不来：看 `overlay started` / `dpi:` / `dwm round hr=0 border hr=0` 这些行。
-- 端口 `47823` 固定；两个 DSH 实例同时开时第二个的桥会冲突（页面卡片不受影响）。
-- 高 DPI 下发虚：小窗走 per-monitor DPI 感知 + ClearType（不透明窗口），不要去开 `AllowsTransparency`。
+## 在哪里答复？
 
-## 已知限制
+| 场景 | Windows 置顶小窗 | 页面内卡片 |
+| --- | --- | --- |
+| 工具审批 | 允许一次或拒绝 | 允许一次或拒绝 |
+| 单选提问 | 点击选项直接提交 | 点击选项直接提交 |
+| 多选、多题、自定义回答 | 回到 DSH 会话处理 | 在卡片中填写并提交 |
+| 暂时收起 | 提问时可点「稍后」 | 点 × 收起，点待处理数量重新展开 |
 
-- 独立小窗同一时间只显示第一个待处理项；多选 / 多题 / 自定义回答要回 DSH 页面里操作。
-- 审批只有「允许一次」和「拒绝」；没有「记住我的选择」。
-- 自定义回答是单行输入框。
+Windows 小窗一次显示一项，点击答复后立即隐藏。若请求仍未处理，约 5 秒后会再次显示。小窗启用时，页面内卡片自动收起，避免重复提醒。纯 Web 环境使用页面内卡片。
 
-## 许可
+## 常见问题
 
-MIT
+**小窗没有出现？**
+
+先确认有待处理请求，并检查「设置 → 插件」中是否已启用 `dsh-attention-card`。独立小窗使用 Windows 10 / 11 自带的 Windows PowerShell 5.1 和 WPF。多个 DSH 实例同时运行时可能争用本机端口 `47823`。
+
+**审批时听不到声音？**
+
+确认弹窗设置中的「审批提示音」已开启，再检查 Windows 音量混合器中的系统声音和系统声音方案。开启后会从下一条新审批开始提示。
+
+**怎么排查问题？**
+
+宿主日志位于 `%TEMP%\dsh-attention-card-host.log`，小窗日志位于 `%TEMP%\dsh-attention-card-overlay.log`。反馈时请附上 DSH 版本、Windows 版本和复现步骤。
+
+## 工作原理
+
+`client.js` 订阅 DSH 会话中的待处理请求。`index.js` 在 `127.0.0.1:47823` 启动本地 HTTP 服务，并运行 `overlay.ps1`。小窗每 500 毫秒读取一次状态。用户点击后，小窗异步提交答复，页面通过长轮询接收并转交给对应会话。
+
+[MIT 许可证](LICENSE)

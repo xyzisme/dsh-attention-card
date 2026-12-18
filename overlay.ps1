@@ -151,15 +151,32 @@ function FlatButton([string]$text, [string]$bg, [string]$fg, [string]$border = '
 }
 
 try {
+  $settingsPath = Join-Path $env:LOCALAPPDATA 'dsh-attention-card\settings.json'
+  $choices = [ordered]@{
+    '位置' = @('右下角','左下角','右上角','左上角','居中')
+    '宽度' = @('372','320','480')
+    '不透明度' = @('100%','90%','80%','70%')
+    '审批提示音' = @('开启','关闭')
+  }
+  $prefs = @{}
+  $saved = $null
+  if (Test-Path -LiteralPath $settingsPath) {
+    try { $saved = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch { Write-Log ('settings: ' + $_.Exception.Message) }
+  }
+  foreach ($group in $choices.Keys) {
+    $prefs[$group] = $choices[$group][0]
+    if ($saved -and $choices[$group] -contains $saved.$group) { $prefs[$group] = [string]$saved.$group }
+  }
   $window = New-Object System.Windows.Window
   $window.WindowStyle = [System.Windows.WindowStyle]::None
+  $window.AllowsTransparency = $true
   $window.Background = C 'bg'
   $window.Topmost = $true
   $window.ShowInTaskbar = $false
   $window.ShowActivated = $false
   $window.ResizeMode = [System.Windows.ResizeMode]::NoResize
   $window.SizeToContent = [System.Windows.SizeToContent]::Height
-  $window.Width = 372
   $window.FontFamily = [System.Windows.Media.FontFamily]::new('Microsoft YaHei UI, Segoe UI')
   $window.UseLayoutRounding = $true
   # 不透明窗口才能用 ClearType（透明分层窗口只能灰度抗锯齿，所以之前字发虚）。
@@ -176,14 +193,25 @@ try {
   $card.Padding = [System.Windows.Thickness]::new(14, 12, 14, 14)
 
   $body = New-Object System.Windows.Controls.StackPanel
-  $card.Child = $body
+  $scroll = New-Object System.Windows.Controls.ScrollViewer
+  $scroll.VerticalScrollBarVisibility = 'Auto'
+  $scroll.HorizontalScrollBarVisibility = 'Disabled'
+  $scroll.Content = $body
+  $card.Child = $scroll
   $window.Content = $card
 
   function Position-Window {
     try {
       $area = [System.Windows.SystemParameters]::WorkArea
-      $left = [Math]::Round($area.Right - $window.ActualWidth - 2)
-      $top = [Math]::Round($area.Bottom - $window.ActualHeight - 2)
+      $position = $prefs['位置']
+      $left = $area.Right - $window.ActualWidth - 2
+      $top = $area.Bottom - $window.ActualHeight - 2
+      if ($position.StartsWith('左')) { $left = $area.Left + 2 }
+      if ($position.Contains('上')) { $top = $area.Top + 2 }
+      if ($position -eq '居中') {
+        $left = $area.Left + ($area.Width - $window.ActualWidth) / 2
+        $top = $area.Top + ($area.Height - $window.ActualHeight) / 2
+      }
       if ($left -lt $area.Left) { $left = $area.Left }
       if ($top -lt $area.Top) { $top = $area.Top }
       $window.Left = $left
@@ -191,6 +219,40 @@ try {
     } catch { Write-Log ('position: ' + $_.Exception.Message) }
   }
   $window.Add_SizeChanged({ Position-Window })
+
+  function Apply-Preferences {
+    $area = [System.Windows.SystemParameters]::WorkArea
+    $window.MaxHeight = $area.Height - 4
+    $window.Width = [Math]::Min([double]$prefs['宽度'], $area.Width - 4)
+    $window.Opacity = [double]($prefs['不透明度'].TrimEnd('%')) / 100
+    Position-Window
+  }
+  Apply-Preferences
+
+  $menu = New-Object System.Windows.Controls.ContextMenu
+  foreach ($group in $choices.Keys) {
+    $section = New-Object System.Windows.Controls.MenuItem
+    $section.Header = $group
+    foreach ($option in $choices[$group]) {
+      $choice = New-Object System.Windows.Controls.MenuItem
+      $choice.Header = $option
+      $choice.IsCheckable = $true
+      $choice.IsChecked = $prefs[$group] -eq $option
+      $choice.Add_Click({
+        param($sender, $event)
+        $prefs[$sender.Parent.Header] = $sender.Header
+        foreach ($entry in $sender.Parent.Items) { $entry.IsChecked = $entry -eq $sender }
+        Apply-Preferences
+        try {
+          [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($settingsPath))
+          $prefs | ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+        } catch { Write-Log ('save settings: ' + $_.Exception.Message) }
+      })
+      [void]$section.Items.Add($choice)
+    }
+    [void]$menu.Items.Add($section)
+  }
+  $card.ContextMenu = $menu
 
   $script:dwmRoundOk = $false
 
@@ -264,7 +326,18 @@ try {
     $titleBlock.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
     $titleBlock.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
     $row.Children.Add($titleBlock) | Out-Null
-    Add-Row $row
+    $header = New-Object System.Windows.Controls.DockPanel
+    $settings = FlatButton '设置' '#00000000' (Hex 'fg2') (Hex 'border')
+    $settings.Add_Click({
+      param($sender, $event)
+      $menu.PlacementTarget = $sender
+      $menu.Placement = 'Bottom'
+      $menu.IsOpen = $true
+    })
+    [System.Windows.Controls.DockPanel]::SetDock($settings, 'Right')
+    [void]$header.Children.Add($settings)
+    [void]$header.Children.Add($row)
+    Add-Row $header
   }
 
   function Render-Approval($item) {
@@ -387,6 +460,7 @@ try {
   }
 
   function Render-Item($item) {
+    $scroll.ScrollToTop()
     $body.Children.Clear()
     if ([string]$item.kind -eq 'approval') { Render-Approval $item } else { Render-Question $item }
     $window.UpdateLayout()
@@ -396,6 +470,7 @@ try {
   $script:dismissed = ''
   $script:failCount = 0
   $script:ticks = 0
+  $script:announced = @{}
 
   function Update-FromServer {
     $script:ticks = $script:ticks + 1
@@ -422,6 +497,9 @@ try {
       try { $themeChanged = Apply-Theme ([string]$s.theme.scheme) } catch { Write-Log ('theme: ' + $_.Exception.Message) }
     }
     $item = $null
+    foreach ($key in @($script:announced.Keys)) {
+      if ($key -notin $items.key) { $script:announced.Remove($key) }
+    }
     foreach ($key in @($script:submissions.Keys)) {
       $entry = $script:submissions[$key]
       if ($entry.task.IsFaulted) { Write-Log $entry.task.Exception.Message }
@@ -451,6 +529,13 @@ try {
       Render-Item $item
       if ($script:ticks -le 2) { Write-Log 'render-item done' }
       $window.Show()
+      if ($item.kind -eq 'approval' -and !$script:announced.ContainsKey($item.key)) {
+        $script:announced[$item.key] = $true
+        if ($prefs['审批提示音'] -eq '开启') {
+          try { [System.Media.SystemSounds]::Exclamation.Play() }
+          catch { Write-Log ('sound: ' + $_.Exception.Message) }
+        }
+      }
       if ($script:ticks -le 2) { Write-Log ('show done visibility=' + [string]$window.Visibility + ' actualWidth=' + [string]$window.ActualWidth) }
       $window.UpdateLayout()
       Position-Window
